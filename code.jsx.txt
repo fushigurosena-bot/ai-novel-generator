@@ -1,0 +1,107 @@
+import React, { useState } from 'react';
+import axios from 'axios';
+import io from 'socket.io-client';
+import jsPDF from 'jspdf';
+import { saveAs } from 'file-saver'; // For downloads
+
+const socket = io('http://localhost:5000');
+
+function App() {
+  const [token, setToken] = useState(localStorage.getItem('token')); // Assume logged in
+  const [prompt, setPrompt] = useState('');
+  const [chapters, setChapters] = useState(10);
+  const [length, setLength] = useState('medium');
+  const [progress, setProgress] = useState(0);
+  const [novel, setNovel] = useState(null);
+  const [jobId, setJobId] = useState(null);
+  const [library, setLibrary] = useState([]);
+
+  const handleGenerate = async () => {
+    const res = await axios.post('http://localhost:5000/api/generate', {
+      prompt: { storyline: prompt, genre: 'fantasy', characters: '...', settings: '...', ending: 'happy' }, // Parse from textarea
+      chapters,
+      length
+    }, { headers: { Authorization: token } });
+    setJobId(res.data.jobId);
+    socket.emit('joinJob', res.data.jobId);
+    socket.on('progress', (data) => {
+      if (data.jobId === jobId) setProgress(data.percent);
+    });
+  };
+
+  const fetchNovel = async (id) => {
+    const res = await axios.get(`http://localhost:5000/api/novel/${id}`, { headers: { Authorization: token } });
+    setNovel(res.data);
+  };
+
+  const exportNovel = async (format) => {
+    const res = await axios.get(`http://localhost:5000/api/export/${novel._id}?format=${format}`, { 
+      headers: { Authorization: token }, responseType: 'blob' 
+    });
+    saveAs(new Blob([res.data]), `novel.${format}`);
+    // For PDF: Use jsPDF to generate from chapters
+    if (format === 'pdf') {
+      const doc = new jsPDF();
+      novel.chapters.forEach((ch, i) => {
+        doc.text(`${ch.title}\n${ch.content.substring(0, 1000)}...`, 10, 10 + i * 20); // Truncate for demo
+      });
+      doc.save('novel.pdf');
+    }
+  };
+
+  const loadLibrary = async () => {
+    const res = await axios.get('http://localhost:5000/api/library', { headers: { Authorization: token } });
+    setLibrary(res.data);
+  };
+
+  // UI: Single textarea for prompt, dropdowns for chapters/length/format, button to generate
+  return (
+    <div style={{ padding: '20px', maxWidth: '800px', margin: 'auto' }}>
+      <h1>NovelForge: Generate Your Novel</h1>
+      <textarea
+        placeholder="Enter your detailed prompt: storyline, genre, characters, settings, ending..."
+        value={prompt}
+        onChange={(e) => setPrompt(e.target.value)}
+        rows={10}
+        style={{ width: '100%', marginBottom: '10px' }}
+      />
+      <div style={{ display: 'flex', gap: '10px', marginBottom: '10px' }}>
+        <select value={chapters} onChange={(e) => setChapters(e.target.value)}>
+          <option value={5}>5 Chapters</option>
+          <option value={10}>10 Chapters</option>
+          <option value={20}>20 Chapters</option>
+        </select>
+        <select value={length} onChange={(e) => setLength(e.target.value)}>
+          <option value="short">Short (~10k words)</option>
+          <option value="medium">Medium (~50k words)</option>
+          <option value="long">Long (~100k words)</option>
+        </select>
+        <button onClick={handleGenerate}>Generate Novel</button>
+      </div>
+      {jobId && <progress value={progress} max="100" style={{ width: '100%' }} />}
+      {novel && (
+        <div>
+          <h2>{novel.title}</h2>
+          {novel.chapters.map((ch, i) => (
+            <div key={i}>
+              <h3>{ch.title}</h3>
+              <p>{ch.content}</p> {/* Truncate for display; full in export */}
+            </div>
+          ))}
+          <select onChange={(e) => exportNovel(e.target.value)}>
+            <option value="">Export...</option>
+            <option value="pdf">PDF</option>
+            <option value="docx">DOCX</option>
+            <option value="epub">EPUB</option>
+            <option value="txt">Text</option>
+          </select>
+          <button onClick={() => {/* Edit prompt for specific chapter */}}>Edit Chapter</button>
+        </div>
+      )}
+      <button onClick={loadLibrary}>My Library</button>
+      {library.map(n => <div key={n._id}>{n.title} <button onClick={() => fetchNovel(n._id)}>Load</button></div>)}
+    </div>
+  );
+}
+
+export default App;
